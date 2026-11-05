@@ -148,30 +148,93 @@ def compress_pgn_files(file_names, scale_factor, compact):
 
     return bz2.compress('\n'.join(compressed_text).encode())
 
-def collect_nps_stats(pgn_files, scale_factor):
+NPS_REGEX = re.compile(r'([\d.]+)s,\s*n=(\d+)')
 
-    nps_regex = re.compile(r'([\d.]+)s,\s*n=(\d+)')
-
-    stats = {
+def empty_nps_stats():
+    return {
         'dev' : { 'nodes': 0, 'time': 0, 'time_scaled': 0 },
         'base': { 'nodes': 0, 'time': 0, 'time_scaled': 0 },
     }
 
-    for file in pgn_files:
-        for (headers, move_text) in pgn_iterator(file):
+def accumulate_nps_stats(stats, headers, move_text, scale_factor):
 
-            white     = headers['White'].split('-')[-1]
-            black     = headers['Black'].split('-')[-1]
-            white_stm = 'FEN' not in headers or headers['FEN'].split()[1] == 'w'
+    white     = headers['White'].split('-')[-1]
+    black     = headers['Black'].split('-')[-1]
+    white_stm = 'FEN' not in headers or headers['FEN'].split()[1] == 'w'
 
-            for time, nodes in nps_regex.findall(move_text):
-                stm = white if white_stm else black
-                if stm in stats:
-                    stats[stm]['nodes']       += int(nodes)
-                    stats[stm]['time']        += float(time) * 1000
-                    stats[stm]['time_scaled'] += float(time) * 1000 / scale_factor
-                white_stm = not white_stm
+    for time, nodes in NPS_REGEX.findall(move_text):
+        stm = white if white_stm else black
+        if stm in stats:
+            stats[stm]['nodes']       += int(nodes)
+            stats[stm]['time']        += float(time) * 1000
+            stats[stm]['time_scaled'] += float(time) * 1000 / scale_factor
+        white_stm = not white_stm
 
+def parse_headers(header_lines):
+    headers = {}
+    for line in header_lines:
+        match = re.match(r'\[(\w+)\s+"([^"]*)"\]', line)
+        if match:
+            headers[match.group(1)] = match.group(2)
+    return headers
+
+def collect_nps_stats_from(fname, offset, scale_factor, stats, final=False):
+
+    try:
+        with open(fname, 'rb') as pgn:
+            pgn.seek(offset)
+            data = pgn.read()
+    except OSError:
+        return offset
+
+    position = consumed = 0
+    header_lines, move_lines, state = [], [], 'start'
+
+    for raw in data.splitlines(keepends=True):
+
+        position += len(raw)
+        complete  = raw.endswith((b'\n', b'\r'))
+        line      = raw.decode('utf-8', errors='replace').strip()
+
+        if not complete and not final:
+            break
+
+        if state == 'start':
+            if line:
+                header_lines, move_lines, state = [line], [], 'headers'
+            else:
+                consumed = position
+
+        elif state == 'headers':
+            if line:
+                header_lines.append(line)
+            else:
+                state = 'moves'
+
+        elif state == 'moves':
+            if line:
+                move_lines.append(line)
+            elif move_lines:
+                try:
+                    accumulate_nps_stats(stats, parse_headers(header_lines), ' '.join(move_lines), scale_factor)
+                except (KeyError, IndexError):
+                    pass
+                consumed, state = position, 'start'
+
+    if final and state == 'moves' and move_lines:
+        try:
+            accumulate_nps_stats(stats, parse_headers(header_lines), ' '.join(move_lines), scale_factor)
+        except (KeyError, IndexError):
+            pass
+        consumed = position
+
+    return offset + consumed
+
+def collect_nps_stats(pgn_files, scale_factor):
+
+    stats = empty_nps_stats()
+    for fname in pgn_files:
+        collect_nps_stats_from(fname, 0, scale_factor, stats, final=True)
     return stats
 
 if __name__ == '__main__':

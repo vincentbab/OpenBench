@@ -66,6 +66,7 @@ TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
 REPORT_INTERVAL  = 30 # Seconds between reports to the Server
+NPS_INTERVAL     = 60 # Seconds between NPS stats reports to the Server
 
 IS_WINDOWS = platform.system() == 'Windows' # Don't touch this
 IS_LINUX   = platform.system() != 'Windows' # Don't touch this
@@ -648,17 +649,53 @@ class PGNHelper:
     def pretty_format(headers, moves):
         return '\n'.join(headers + [''] + moves)
 
+class NPSReporter(object):
+
+    def __init__(self, config, pgn_files, scale_factor):
+        self.config       = config
+        self.pgn_files    = pgn_files
+        self.scale_factor = scale_factor
+        self.last_report  = time.time()
+        self.offsets      = { fname: 0 for fname in pgn_files }
+        self.pending      = pgn_util.empty_nps_stats()
+
+    def send(self, report_interval=0, final=False):
+
+        if self.last_report + report_interval > time.time():
+            return
+
+        self.last_report = time.time()
+
+        for fname in self.pgn_files:
+            self.offsets[fname] = pgn_util.collect_nps_stats_from(
+                fname, self.offsets[fname], self.scale_factor, self.pending, final=final)
+
+        if not self.pending['dev']['nodes'] and not self.pending['base']['nodes']:
+            return
+
+        try:
+            ServerReporter.report_nps_stats(self.config, self.pending).raise_for_status()
+            self.pending = pgn_util.empty_nps_stats()
+
+        except (BadVersionException, utils.OpenBenchFatalWorkerException):
+            raise
+
+        except Exception:
+            traceback.print_exc()
+            print ('[Note] Failed to upload NPS stats to server...')
+
 class ResultsReporter(object):
 
     ## Handles idle looping while reading from the results Queue that the match runner
     ## workers place results into. Once finished, this class can be used to collect
     ## all of the errors in the PGN, and send htem back to the server.
 
-    def __init__(self, config, tasks, results_queue, abort_flag):
+    def __init__(self, config, tasks, results_queue, abort_flag, nps_reporter=None):
         self.config        = config
         self.tasks         = tasks
         self.results_queue = results_queue
         self.abort_flag    = abort_flag
+        self.nps_reporter  = nps_reporter
 
     def process_until_finished(self):
 
@@ -684,6 +721,9 @@ class ResultsReporter(object):
             # Send results, or a heartbeat, every REPORT_INTERVAL seconds until done
             if self.send_results(report_interval=REPORT_INTERVAL):
                 return
+
+            if self.nps_reporter:
+                self.nps_reporter.send(report_interval=NPS_INTERVAL)
 
             # Kill everything if openbench.exit is created
             if os.path.isfile('openbench.exit'):
@@ -1154,9 +1194,15 @@ def complete_workload(config):
             cmd = build_runner_command(config, dev_name, base_name, scale_factor, timestamp, x)
             tasks.append(executor.submit(run_and_parse_runner, config, cmd, x, results, abort_flag))
 
+        pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(runner_cnt)]
+
+        nps_reporter = None
+        if config.workload['test']['type'] in ('SPRT', 'GAMES'):
+            nps_reporter = NPSReporter(config, pgn_files, scale_factor)
+
         # Process the Queue until we exit, finish, or are told to stop by the server
         try:
-            rr = ResultsReporter(config, tasks, results, abort_flag)
+            rr = ResultsReporter(config, tasks, results, abort_flag, nps_reporter)
             rr.process_until_finished()
             rr.send_errors(timestamp, runner_cnt)
             MatchRunner.kill_everything(dev_name, base_name)
@@ -1167,11 +1213,8 @@ def complete_workload(config):
             MatchRunner.kill_everything(dev_name, base_name)
             raise
 
-        pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(runner_cnt)]
-
-        # Submit NPS stats
-        if config.workload['test']['type'] in ('SPRT', 'GAMES'):
-            ServerReporter.report_nps_stats(config, pgn_util.collect_nps_stats(pgn_files, scale_factor))
+        if nps_reporter:
+            nps_reporter.send(final=True)
 
         # Upload the PGN if requested
         if config.workload['test']['upload_pgns'] != 'FALSE':

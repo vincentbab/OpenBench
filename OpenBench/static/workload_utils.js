@@ -81,11 +81,10 @@ function format_cpu_name(name) {
 
 function summary_table(label, rows, key_formatter) {
 
-    const has_nps = rows.some(row => row.dev_nps > 0);
     const table = document.createElement('table');
     table.className = 'table table-compact summary-table';
 
-    const widths = has_nps ? [22, 22, 12, 8, 7, 14, 15] : [30, 30, 16, 12, 12];
+    const widths = [22, 22, 12, 8, 7, 14, 15];
     const colgroup = document.createElement('colgroup');
     widths.forEach(width => {
         const col = document.createElement('col');
@@ -96,16 +95,13 @@ function summary_table(label, rows, key_formatter) {
 
     const thead = document.createElement('thead');
     const head = document.createElement('tr');
-    [label, 'Penta', 'Elo', 'Pairs', '%'].forEach((name, i) => head.appendChild(cell('th', name, i >= 2 ? 'num' : '')));
-    if (has_nps) {
-        head.appendChild(cell('th', 'KNPS', 'num'));
-        head.appendChild(cell('th', 'Scaled KNPS', 'num'));
-    }
+    [label, 'Penta', 'Elo', 'Pairs', '%', 'KNPS', 'Scaled KNPS'].forEach((name, i) => head.appendChild(cell('th', name, i >= 2 ? 'num' : '')));
     thead.appendChild(head);
     table.appendChild(thead);
 
     const tbody = document.createElement('tbody');
-    const knps = nps => (nps / 1000.0).toFixed(1);
+    const knps = nps => nps > 0 ? (nps / 1000.0).toFixed(1) : '\u2014';
+    const pair = (dev, base) => dev > 0 || base > 0 ? `${knps(dev)} / ${knps(base)}` : '\u2014';
 
     rows.forEach(row => {
         const tr = document.createElement('tr');
@@ -114,10 +110,8 @@ function summary_table(label, rows, key_formatter) {
         tr.appendChild(cell('td', row.elo, 'num nowrap'));
         tr.appendChild(cell('td', row.pairs.toLocaleString(), 'num'));
         tr.appendChild(cell('td', row.percent, 'num'));
-        if (has_nps) {
-            tr.appendChild(cell('td', `${knps(row.dev_nps)} / ${knps(row.base_nps)}`, 'num nowrap'));
-            tr.appendChild(cell('td', `${knps(row.dev_nps_scaled)} / ${knps(row.base_nps_scaled)}`, 'num nowrap'));
-        }
+        tr.appendChild(cell('td', pair(row.dev_nps, row.base_nps), 'num nowrap' + (row.dev_nps > 0 ? '' : ' faint')));
+        tr.appendChild(cell('td', pair(row.dev_nps_scaled, row.base_nps_scaled), 'num nowrap' + (row.dev_nps_scaled > 0 ? '' : ' faint')));
         tbody.appendChild(tr);
     });
 
