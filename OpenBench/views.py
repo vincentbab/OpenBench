@@ -32,7 +32,7 @@ import OpenBench.spsa_utils
 import OpenBench.utils
 
 from OpenBench.workloads.create_workload import create_workload
-from OpenBench.workloads.get_workload import get_workload
+from OpenBench.workloads.get_workload import get_workload, has_higher_priority_workload
 from OpenBench.workloads.modify_workload import modify_workload
 from OpenBench.workloads.verify_workload import verify_workload
 from OpenBench.workloads.view_workload import view_workload, fetch_results, fetch_result_summaries
@@ -1085,10 +1085,15 @@ def client_heartbeat(request, machine):
     # Force a refresh of the updated timestamp
     machine.save(update_fields=['updated'])
 
-    # Include a 'stop' header iff the test was finished
-    finished = Test.objects.filter(id=int(request.POST['test_id'])).values_list('finished', flat=True).first()
+    test = Test.objects.filter(id=int(request.POST['test_id'])).values('finished', 'deleted', 'priority').first()
 
-    return JsonResponse([{}, { 'stop' : True }][bool(finished)])
+    if not test or test['finished'] or test['deleted']:
+        return JsonResponse({ 'stop' : True })
+
+    if has_higher_priority_workload(request, machine, test['priority']):
+        return JsonResponse({ 'stop' : True })
+
+    return JsonResponse({})
 
 @csrf_exempt
 @verify_worker

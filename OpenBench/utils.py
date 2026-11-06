@@ -672,4 +672,11 @@ def update_test(request, machine):
             updated=timezone.now()
         )
 
-    return [{}, { 'stop' : True }][test.finished]
+    if test.finished:
+        return { 'stop' : True }
+
+    from OpenBench.workloads.get_workload import has_higher_priority_workload
+    if has_higher_priority_workload(request, machine, test.priority):
+        return { 'stop' : True }
+
+    return {}

@@ -92,6 +92,15 @@ def select_workload(request, machine):
     weights = [data['throughput'] for id, data in worker_dist.items() if data['ratio'] == min_ratio]
     return by_id[random.choices(choices, weights=weights)[0]]
 
+def has_higher_priority_workload(request, machine, priority):
+
+    higher = OpenBench.utils.get_active_tests().order_by().filter(priority__gt=priority)
+    if not higher.exists():
+        return False
+
+    candidates, _ = filter_valid_workloads(request, machine)
+    return any(x.priority > priority for x in candidates)
+
 def filter_valid_workloads(request, machine):
 
     # The ordering of get_active_tests() is for the GUI. It costs a sort that we

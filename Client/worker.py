@@ -263,6 +263,7 @@ class ServerReporter:
 
         payload['machine_id'] = config.machine_id
         payload['secret']     = config.secret_token
+        payload['blacklist']  = config.blacklist
 
         target   = utils.url_join(config.server, endpoint)
         response = requests.post(target, data=payload, files=files, timeout=TIMEOUT_HTTP)
