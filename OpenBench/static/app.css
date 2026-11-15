@@ -523,7 +523,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .test-table .t-name a { font-weight: 600; color: var(--text); }
 .test-table .t-name a:hover { color: var(--link); }
 .test-table .t-name, .test-table .t-author, .test-table .t-engine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.test-table .t-name .test-badges { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.test-table .t-name-inner { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.test-table .t-name-inner > a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-table .t-name .test-badges { display: inline-flex; flex-shrink: 0; gap: 4px; }
 .wl-title .test-badges { display: contents; }
 .test-table .t-author a { color: var(--text-muted); }
 .test-table .t-engine { color: var(--text-muted); }
@@ -913,6 +915,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
     }
     .test-table tr.test-row td { padding: 0; border: 0; }
     .test-table .t-name   { grid-area: name; white-space: normal; }
+    .test-table .t-name-inner { flex-wrap: wrap; }
+    .test-table .t-name-inner > a { white-space: normal; word-break: break-word; }
     .test-table .t-diff   { grid-area: diff; }
     .test-table .t-author { grid-area: author; }
     .test-table .t-engine { grid-area: engine; }

@@ -3,8 +3,10 @@
     <td class="t-author"><a href="/user/{{ test.author }}/">{{ test.author|capfirst }}</a></td>
     <td class="t-engine" title="{{ test.dev_engine }}">{{ test.dev_engine }}</td>
     <td class="t-name">
-        <a href="{{ test|workload_url }}" title="{{ test.dev.name }}">{{ test|prettyDevName }}</a>
-        {% include "OpenBench/Blocks/testbadges.html" %}
+        <div class="t-name-inner">
+            <a href="{{ test|workload_url }}" title="{{ test.dev.name }}">{{ test|prettyDevName }}</a>
+            {% include "OpenBench/Blocks/testbadges.html" %}
+        </div>
     </td>
     <td class="t-diff center"><a href="{{ test|gitDiffLink }}" title="View diff on GitHub"><i class="fa-solid fa-code-compare"></i></a></td>
     <td class="t-tc">{{ test.dev_time_control }}</td>
