@@ -61,12 +61,14 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 54 # Client version to send to the Server
+CLIENT_VERSION   = 55 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
 REPORT_INTERVAL  = 30 # Seconds between reports to the Server
 NPS_INTERVAL     = 60 # Seconds between NPS stats reports to the Server
+SELFGEN_FLUSH    = 16 # Games between each binpack flush, and progress line, of selfgen
+UPLOAD_ATTEMPTS  = 3  # Attempts to upload a binpack before giving up on it
 
 IS_WINDOWS = platform.system() == 'Windows' # Don't touch this
 IS_LINUX   = platform.system() != 'Windows' # Don't touch this
@@ -143,7 +145,7 @@ class Configuration:
         os.chdir(os.path.dirname(os.path.abspath(__file__)))
 
         # Ensure the folder structure for ease of coding
-        for folder in ['PGNs', 'Engines', 'Networks', 'Books']:
+        for folder in ['PGNs', 'Binpacks', 'Engines', 'Networks', 'Books']:
             if not os.path.isdir(folder):
                 os.mkdir(folder)
 
@@ -345,9 +347,11 @@ class ServerReporter:
             'illegals'     : 0, # " illegal move "
 
             'spsa_delta'   : '', # JSON dump of the delta vector for SPSA, otherwise empty
+            'positions'    : 0,
         }
 
         for batch in batches:
+            payload['positions'  ] += batch.get('positions', 0)
             payload['trinomial'  ]  = [x+y for x,y in zip(payload['trinomial'  ], batch['trinomial'  ])]
             payload['pentanomial']  = [x+y for x,y in zip(payload['pentanomial'], batch['pentanomial'])]
             payload['crashes'    ] += batch['crashes'   ]
@@ -417,6 +421,126 @@ class ServerReporter:
         }
 
         return ServerReporter.report(config, 'clientSubmitPGN', payload, files)
+
+    @staticmethod
+    def report_binpack(config, binpack_data):
+
+        payload = {
+            'test_id'   : config.workload['test']['id'],
+            'result_id' : config.workload['result']['id'],
+        }
+
+        files = {
+            'file' : ('data.binpack', binpack_data)
+        }
+
+        return ServerReporter.report(config, 'clientSubmitBinpack', payload, files)
+
+class SelfgenRunner:
+
+    STATS_PATTERN = re.compile(r'info string selfgen games (\d+) positions (\d+) w/d/l (\d+)/(\d+)/(\d+)')
+
+    @staticmethod
+    def output_name(config, timestamp, process_idx):
+
+        test_id   = int(config.workload['test']['id'])
+        result_id = int(config.workload['result']['id'])
+
+        return 'Binpacks/%d.%d.%d.%d.binpack' % (test_id, result_id, timestamp, process_idx)
+
+    @staticmethod
+    def opening_args(config):
+        tokens = config.workload['test']['genfens_args'].split()
+        return ['openingNodes' if token == 'nodes' else token for token in tokens]
+
+    @staticmethod
+    def adjudication_args(config):
+
+        args     = []
+        win_adj  = config.workload['test']['win_adj' ]
+        draw_adj = config.workload['test']['draw_adj']
+
+        if win_adj != 'None':
+            values = dict(x.split('=') for x in win_adj.split())
+            args  += ['resignMoves', values['movecount'], 'resignScore', values['score']]
+
+        if draw_adj != 'None':
+            values = dict(x.split('=') for x in draw_adj.split())
+            args  += ['drawMoveNumber', values['movenumber'], 'drawMoves', values['movecount'], 'drawScore', values['score']]
+
+        return args
+
+    @staticmethod
+    def syzygy_args(config):
+
+        syzygy_adj = config.workload['test']['syzygy_adj']
+
+        if syzygy_adj == 'DISABLED' or not config.syzygy_max or SelfgenRunner.syzygy_path_unusable(config):
+            return []
+
+        args = ['syzygy', config.syzygy_path]
+
+        if syzygy_adj != 'OPTIONAL':
+            args += ['syzygyPieces', syzygy_adj.split('-')[0]]
+
+        return args
+
+    @staticmethod
+    def syzygy_path_unusable(config):
+        return bool(config.syzygy_path and re.search(r'\s', config.syzygy_path))
+
+    @staticmethod
+    def command(config, dev_name, output, games, seed):
+
+        book_name = config.workload['test']['book']['name']
+        book_path = 'None' if book_name.upper() == 'NONE' else 'Books/%s' % (book_name)
+
+        nodes = re.search(r'N=(\d+)', config.workload['test']['dev']['time_control'].upper()).group(1)
+        hash  = re.search(r'\bHash=(\d+)', config.workload['test']['dev']['options'])
+
+        command  = ['./%s' % (os.path.join('Engines', dev_name)), 'selfgen']
+        command += SelfgenRunner.opening_args(config)
+        command += SelfgenRunner.adjudication_args(config)
+        command += SelfgenRunner.syzygy_args(config)
+        command += [
+            'output', output,
+            'games' , str(games),
+            'seed'  , str(seed),
+            'nodes' , nodes,
+            'hash'  , hash.group(1) if hash else '16',
+            'book'  , book_path,
+            'flush' , str(SELFGEN_FLUSH),
+        ]
+
+        return command
+
+    @staticmethod
+    def kill_all(processes):
+
+        for process in list(processes):
+            try:
+                if process.poll() is None:
+                    process.kill()
+            except OSError:
+                pass
+
+    @staticmethod
+    def complete_chunks(fname):
+
+        if not os.path.isfile(fname):
+            return b''
+
+        with open(fname, 'rb') as fin:
+            data = fin.read()
+
+        offset = 0
+        while offset + 8 <= len(data) and data[offset:offset+4] == b'BINP':
+            size = int.from_bytes(data[offset+4:offset+8], 'little')
+            if offset + 8 + size > len(data):
+                break
+            offset += 8 + size
+
+        return data[:offset]
 
 class MatchRunner:
 
@@ -840,9 +964,10 @@ def cleanup_client():
 
     file_age = lambda x: time.time() - os.path.getmtime(x)
 
-    for file in os.listdir('PGNs'):
-        if file_age(os.path.join('PGNs', file)) > SECONDS_PER_DAY:
-            os.remove(os.path.join('PGNs', file))
+    for folder in ['PGNs', 'Binpacks']:
+        for file in os.listdir(folder):
+            if file_age(os.path.join(folder, file)) > SECONDS_PER_DAY:
+                os.remove(os.path.join(folder, file))
 
     for file in os.listdir('Engines'):
         if file_age(os.path.join('Engines', file)) > SECONDS_PER_DAY:
@@ -1158,6 +1283,9 @@ def complete_workload(config):
         config.workload['test']['book']['name'  ],
     )
 
+    if config.workload['test']['type'] == 'DATAGEN' and config.workload['test'].get('datagen_mode') == 'SELFGEN':
+        return complete_selfgen_workload(config)
+
     # Download each NNUE file, throws an exception on corruption
     dev_network  = safe_download_network_weights(config, 'dev' )
     base_network = safe_download_network_weights(config, 'base')
@@ -1221,6 +1349,85 @@ def complete_workload(config):
         if config.workload['test']['upload_pgns'] != 'FALSE':
             compact = config.workload['test']['upload_pgns'] == 'COMPACT'
             ServerReporter.report_pgn(config, pgn_util.compress_pgn_files(pgn_files, scale_factor, compact))
+
+def complete_selfgen_workload(config):
+
+    syzygy_adj = config.workload['test']['syzygy_adj']
+
+    if syzygy_adj != 'DISABLED' and config.syzygy_max and SelfgenRunner.syzygy_path_unusable(config):
+
+        if syzygy_adj != 'OPTIONAL':
+            print ('[Error] Selfgen cannot use a Syzygy path containing spaces: %s' % (config.syzygy_path))
+            config.blacklist.append(config.workload['test']['id'])
+            return
+
+        print ('[Note] Selfgen cannot use a Syzygy path containing spaces, playing without Syzygy')
+
+    dev_network = safe_download_network_weights(config, 'dev')
+    dev_name    = safe_download_engine(config, 'dev', dev_network)
+
+    dev_nps = safe_run_benchmarks(config, 'dev', dev_name)
+    ServerReporter.report_nps(config, dev_nps, dev_nps)
+
+    runner_cnt      = config.workload['distribution']['runner-count']
+    concurrency_per = config.workload['distribution']['concurrency-per']
+    rounds_per      = config.workload['distribution']['rounds-per-runner']
+
+    process_cnt = runner_cnt * concurrency_per
+    games_each  = rounds_per // concurrency_per
+    seeds       = config.workload['test']['genfens_seeds']
+
+    print ()
+    print ('%d selfgen processes' % (process_cnt))
+    print ('%d games per process\n' % (games_each))
+
+    with ThreadPoolExecutor(max_workers=process_cnt) as executor:
+
+        timestamp  = int(time.time())
+        results    = multiprocessing.Queue()
+        abort_flag = threading.Event()
+        processes  = []
+        outputs    = [SelfgenRunner.output_name(config, timestamp, x) for x in range(process_cnt)]
+
+        tasks = []
+        for x in range(process_cnt):
+            cmd = SelfgenRunner.command(config, dev_name, outputs[x], games_each, seeds[x])
+            tasks.append(executor.submit(run_and_parse_selfgen, config, cmd, x, games_each, results, abort_flag, processes))
+
+        try:
+            ResultsReporter(config, tasks, results, abort_flag).process_until_finished()
+            abort_flag.set()
+            SelfgenRunner.kill_all(processes)
+
+        except (Exception, KeyboardInterrupt):
+            abort_flag.set()
+            SelfgenRunner.kill_all(processes)
+            raise
+
+    binpack_data = b''.join(SelfgenRunner.complete_chunks(fname) for fname in outputs)
+
+    if not binpack_data:
+        return
+
+    print ('\nUploading %d bytes of binpack data...' % (len(binpack_data)))
+
+    for attempt in range(UPLOAD_ATTEMPTS):
+        try:
+            ServerReporter.report_binpack(config, binpack_data).raise_for_status()
+            break
+
+        except (BadVersionException, utils.OpenBenchFatalWorkerException):
+            raise
+
+        except Exception:
+            traceback.print_exc()
+            print ('[Note] Failed to upload binpack to server...')
+            if attempt + 1 < UPLOAD_ATTEMPTS:
+                time.sleep(TIMEOUT_ERROR)
+
+    for fname in outputs:
+        if os.path.isfile(fname):
+            os.remove(fname)
 
 def safe_download_network_weights(config, branch):
 
@@ -1373,6 +1580,70 @@ def run_and_parse_runner(config, command, runner_idx, results_queue, abort_flag)
             results['crashes'    ] = 0
             results['timelosses' ] = 0
             results['illegals'   ] = 0
+
+def run_and_parse_selfgen(config, command, process_idx, games, results_queue, abort_flag, processes):
+
+    print('\n[#%d] Launching selfgen...\n%s\n' % (process_idx, ' '.join(command)))
+    process = Popen(command, stdout=PIPE, stderr=STDOUT)
+    processes.append(process)
+
+    if abort_flag.is_set():
+        SelfgenRunner.kill_all([process])
+
+    last = { 'games' : 0, 'positions' : 0, 'wdl' : (0, 0, 0) }
+    tail = []
+
+    for raw_line in iter(process.stdout.readline, b''):
+
+        line = raw_line.decode('utf-8', errors='replace').rstrip()
+        tail = (tail + [line])[-32:]
+
+        if abort_flag.is_set():
+            break
+
+        print('[#%d] %s' % (process_idx, line))
+
+        if not (match := SelfgenRunner.STATS_PATTERN.search(line)):
+            continue
+
+        played, positions, white, draws, black = map(int, match.groups())
+        prev_white, prev_draws, prev_black = last['wdl']
+
+        results_queue.put({
+            'trinomial'   : [black - prev_black, draws - prev_draws, white - prev_white],
+            'pentanomial' : [0, 0, 0, 0, 0],
+            'crashes'     : 0,
+            'timelosses'  : 0,
+            'illegals'    : 0,
+            'positions'   : positions - last['positions'],
+            'runner_idx'  : process_idx,
+        })
+
+        last = { 'games' : played, 'positions' : positions, 'wdl' : (white, draws, black) }
+
+    if abort_flag.is_set():
+        SelfgenRunner.kill_all([process])
+
+    process.wait()
+
+    if abort_flag.is_set() or (process.returncode == 0 and last['games'] >= games):
+        return
+
+    results_queue.put({
+        'trinomial'   : [0, 0, 0],
+        'pentanomial' : [0, 0, 0, 0, 0],
+        'crashes'     : 1,
+        'timelosses'  : 0,
+        'illegals'    : 0,
+        'positions'   : 0,
+        'runner_idx'  : process_idx,
+    })
+
+    error = 'Selfgen exited with code %d after %d/%d games' % (process.returncode, last['games'], games)
+    print('[#%d] %s' % (process_idx, error))
+
+    try: ServerReporter.report_engine_error(config, error, '\n'.join(tail))
+    except Exception: traceback.print_exc()
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                                                                           #

@@ -1132,6 +1132,15 @@ def client_submit_pgn(request, machine):
 
     return JsonResponse({})
 
+@csrf_exempt
+@verify_worker
+def client_submit_binpack(request, machine):
+
+    test_id = int(request.POST['test_id'])
+    error   = OpenBench.utils.append_binpack(test_id, request.FILES['file'].read())
+
+    return JsonResponse({ 'error' : error } if error else {})
+
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                                                                             #
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -1307,6 +1316,27 @@ def api_pgns(request, pgn_id):
 
     # Craft the download HTML response
     return OpenBench.utils.media_download_response(pgn_path, '%d.pgn.tar' % (pgn_id), -1)
+
+@csrf_exempt
+def api_binpacks(request, workload_id):
+
+    if not api_authenticate(request):
+        return api_response({ 'error' : 'API requires authentication for this server' })
+
+    try: workload = Test.objects.get(pk=workload_id)
+    except: return api_response({ 'error' : 'Requested Workload Id does not exist' })
+
+    binpack_path = OpenBench.utils.binpack_path(workload_id)
+    if not os.path.exists(binpack_path):
+        return api_response({ 'error' : 'Unable to find a binpack for Workload #%d' % (workload_id) })
+
+    if not workload.finished:
+        return api_response({ 'error' : 'Binpacks cannot be downloaded while the Workload is active' })
+
+    if OpenBench.utils.getRecentMachines().filter(workload=workload_id):
+        return api_response({ 'error' : 'Some machines are still on this Workload. Try again shortly' })
+
+    return OpenBench.utils.media_download_response(binpack_path, '%d.binpack' % (workload_id), -1)
 
 @csrf_exempt
 def api_spsa(request, workload_id, query):

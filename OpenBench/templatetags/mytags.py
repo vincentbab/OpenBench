@@ -84,6 +84,8 @@ def shortStatBlock(test):
 
     elif test.test_mode == 'DATAGEN':
         status_line = 'Generated %d/%d Games' % (test.games, test.max_games)
+        if test.datagen_mode == 'SELFGEN':
+            status_line += ', %d Positions' % (test.positions)
         lower, elo, upper = OpenBench.stats.Elo(test.results())
         elo_line = 'Elo: %0.2f +- %0.2f (95%%) [N=%d]' % (elo, max(upper - elo, elo - lower), test.max_games)
         statlines = [status_line, elo_line, penta_line] if test.use_penta else [status_line, elo_line, tri_line]

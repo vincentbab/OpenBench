@@ -191,6 +191,7 @@ def verify_datagen_creation(errors, request):
         (verify_time_control   , 'base_time_control', 'Base Time Control'),
 
         # Verify everything about the Datagen Settings
+        (verify_datagen_mode   , 'datagen_mode'),
         (verify_datagen_games  , 'datagen_max_games'),
         (verify_datagen_genfens, 'datagen_custom_genfens'),
         (verify_datagen_reverse, 'datagen_play_reverses'),
@@ -220,6 +221,32 @@ def verify_datagen_creation(errors, request):
     for verification in verifications:
         verification[0](errors, request, *verification[1:])
 
+    if request.POST.get('datagen_mode') == 'SELFGEN':
+        verify_selfgen_settings(errors, request)
+
+def verify_selfgen_settings(errors, request):
+
+    try: assert int(OpenBench.utils.extract_option(request.POST['dev_options'], 'Threads')) == 1
+    except: errors.append('Selfgen requires Threads=1 in the Dev Options')
+
+    try: assert int(OpenBench.utils.extract_option(request.POST['base_options'], 'Threads')) == 1
+    except: errors.append('Selfgen requires Threads=1 in the Base Options')
+
+    try: assert OpenBench.utils.TimeControl.control_type(
+        OpenBench.utils.TimeControl.parse(request.POST['dev_time_control'])) == OpenBench.utils.TimeControl.FIXED_NODES
+    except: errors.append('Selfgen requires a fixed nodes Dev Time Control, such as N=5000')
+
+    try: assert request.POST['book_name'] == 'NONE' or request.POST['book_name'].lower().endswith('.epd')
+    except: errors.append('Selfgen requires an EPD Opening Book, or NONE')
+
+    try: assert ' ' not in request.POST['book_name']
+    except: errors.append('Selfgen cannot use an Opening Book with spaces in its name')
+
+    try: assert request.POST['syzygy_wdl'] in ['DISABLED', 'OPTIONAL']
+    except: errors.append('Selfgen only supports Syzygy for adjudication, Syzygy WDL must be DISABLED')
+
+    try: assert request.POST['datagen_play_reverses'] == 'NO'
+    except: errors.append('Selfgen cannot play reverses')
 
 def verify_integer(errors, request, field, field_name):
     try: int(request.POST[field])
@@ -346,6 +373,10 @@ def verify_spsa_distribution_type(errors, request, field, field_name):
 def verify_upload_pgns(errors, request, field, field_name):
     try: request.POST[field] in ['FALSE', 'COMPACT', 'VERBOSE']
     except: errors.append('"%s" must be FALSE, COMPACT, or VERBOSE' % (field_name))
+
+def verify_datagen_mode(errors, request, field):
+    try: assert request.POST.get(field, 'FASTCHESS') in ['FASTCHESS', 'SELFGEN']
+    except: errors.append('Datagen Mode must either be FASTCHESS or SELFGEN')
 
 def verify_datagen_games(errors, request, field):
     try: assert int(request.POST[field]) > 0

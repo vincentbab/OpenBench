@@ -243,9 +243,11 @@ class Test(Model):
     max_games     = IntegerField(default=0) # GAMES or DATAGEN
     genfens_args  = CharField(max_length=256, default='', blank=True) # DATAGEN
     play_reverses = BooleanField(default=False) # DATAGEN
+    datagen_mode  = CharField(max_length=16, default='FASTCHESS') # DATAGEN
 
     # Collection of all individual Result() objects
-    games  = IntegerField(default=0) # Overall
+    games     = IntegerField(default=0) # Overall
+    positions = BigIntegerField(default=0) # SELFGEN DATAGEN
     losses = IntegerField(default=0) # Trinomial
     draws  = IntegerField(default=0) # Trinomial
     wins   = IntegerField(default=0) # Trinomial

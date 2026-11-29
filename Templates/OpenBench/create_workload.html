@@ -197,6 +197,13 @@
                     <section class="card">
                         <div class="card-header"><h2><i class="fa-solid fa-database"></i> Datagen</h2></div>
                         <div class="card-body form-grid">
+                            <div class="field span-all">
+                                <label for="datagen_mode">Mode</label>
+                                <select id="datagen_mode" name="datagen_mode">
+                                    <option selected value="FASTCHESS">Fastchess (PGN)</option>
+                                    <option value="SELFGEN">Selfgen (binpack)</option>
+                                </select>
+                            </div>
                             <div class="field">
                                 <label for="datagen_max_games">Max games</label>
                                 <input id="datagen_max_games" name="datagen_max_games">

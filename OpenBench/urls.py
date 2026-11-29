@@ -87,6 +87,7 @@ urlpatterns = [
     path(r'clientSubmitNPSStats/', views.client_submit_nps_stats),
     path(r'clientHeartbeat/', views.client_heartbeat),
     path(r'clientSubmitPGN/', views.client_submit_pgn),
+    path(r'clientSubmitBinpack/', views.client_submit_binpack),
 
     # Nice endpoints, which can be hit from the website or with credentials cleanly
     path(r'api/config/', views.api_configs),
@@ -97,6 +98,7 @@ urlpatterns = [
     path(r'api/networks/<str:engine>/<str:identifier>/delete/', views.api_network_delete),
     path(r'api/buildinfo/', views.api_build_info),
     path(r'api/pgns/<int:pgn_id>/', views.api_pgns),
+    path(r'api/binpacks/<int:workload_id>/', views.api_binpacks),
     path(r'api/spsa/<int:workload_id>/<str:query>/', views.api_spsa),
     path(r'api/workload/<int:workload_id>/<str:query>/', views.api_workload),
 

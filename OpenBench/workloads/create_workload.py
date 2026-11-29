@@ -280,6 +280,11 @@ def create_new_datagen(request):
     test.scale_nps         = int(request.POST['scale_nps'])
 
     test.test_mode         = 'DATAGEN'
+    test.datagen_mode      = request.POST.get('datagen_mode', 'FASTCHESS')
+
+    if test.datagen_mode == 'SELFGEN':
+        test.upload_pgns   = 'FALSE'
+        test.syzygy_wdl    = 'DISABLED'
 
     test.use_tri           = not test.play_reverses
     test.use_penta         = test.play_reverses

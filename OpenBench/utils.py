@@ -158,6 +158,43 @@ def media_download_response(fpath, filename, expires):
     response['Content-Disposition'] = 'attachment; filename=%s' % (filename)
     return response
 
+def binpack_path(test_id):
+    return FileSystemStorage().path('Binpacks/%d.binpack' % (test_id))
+
+def binpack_complete_length(data):
+
+    offset = 0
+    while offset + 8 <= len(data) and data[offset:offset+4] == b'BINP':
+        size = int.from_bytes(data[offset+4:offset+8], 'little')
+        if offset + 8 + size > len(data):
+            break
+        offset += 8 + size
+
+    return offset
+
+def append_binpack(test_id, data):
+
+    if not data or binpack_complete_length(data) != len(data):
+        return 'Malformed binpack'
+
+    path = binpack_path(test_id)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    with transaction.atomic():
+
+        if not Test.objects.filter(id=test_id, deleted=False).update(updated=timezone.now()):
+            return 'Unknown or deleted Workload'
+
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o644)
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+
+    return None
+
 def read_git_credentials(engine):
     fname = 'credentials.%s' % (engine.replace(' ', '').lower())
     fpath = os.path.join(PROJECT_PATH, 'Config', fname)
@@ -568,6 +605,8 @@ def update_test(request, machine):
     # Pentanomial Implementation
     LL, LD, DD, DW, WW = map(int, request.POST['pentanomial'].split())
 
+    positions = int(request.POST.get('positions', 0))
+
     # SPSA Delta update vector; might not have this
     raw_spsa_delta = request.POST.get('spsa_delta', '')
     spsa_delta     = json.loads(raw_spsa_delta) if raw_spsa_delta else []
@@ -597,6 +636,7 @@ def update_test(request, machine):
         test.DW     += DW
         test.WW     += WW
         test.games  += games  # Overall
+        test.positions += positions
 
         # Consider only Crashes or Illegal moves as real errors
         test.error = bool(test.error or crashes or illegals)

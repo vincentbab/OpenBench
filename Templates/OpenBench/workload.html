@@ -356,6 +356,10 @@
                 <a class="btn btn-block" href="/api/pgns/{{ workload.id }}/"><i class="fa-solid fa-file-arrow-down"></i> Download PGN archive</a>
             {% endif %}
 
+            {% if type == "DATAGEN" and workload.datagen_mode == "SELFGEN" %}
+                <a class="btn btn-block" href="/api/binpacks/{{ workload.id }}/"><i class="fa-solid fa-file-arrow-down"></i> Download binpack</a>
+            {% endif %}
+
             <section class="card">
                 <div class="card-header"><h2><i class="fa-solid fa-pen-to-square"></i> Settings</h2></div>
                 <div class="card-body">
@@ -414,7 +418,11 @@
                         <dt>Distribution</dt><dd>{{ workload.spsa_run.distribution_type|lower|capfirst }}</dd>
                     {% elif type == "DATAGEN" %}
                         <dt class="kv-section">Datagen</dt><dd class="kv-section"></dd>
+                        <dt>Mode</dt><dd>{{ workload.datagen_mode|lower|capfirst }}</dd>
                         <dt>Max games</dt><dd>{{ workload.max_games|insertCommas }}</dd>
+                        {% if workload.datagen_mode == "SELFGEN" %}
+                            <dt>Positions</dt><dd>{{ workload.positions|insertCommas }}</dd>
+                        {% endif %}
                         <dt>Genfens args</dt><dd class="mono">{{ workload.genfens_args|default:"—" }}</dd>
                         <dt>Play reverses</dt><dd>{{ workload.play_reverses|yesno:"Yes,No" }}</dd>
                     {% endif %}

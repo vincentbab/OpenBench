@@ -234,6 +234,7 @@ def verify_engine_datagen_preset(datagen_preset):
         'win_adj',
         'draw_adj',
 
+        'datagen_mode',
         'datagen_custom_genfens',
         'datagen_play_reverses',
         'datagen_max_games',

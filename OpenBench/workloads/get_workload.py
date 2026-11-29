@@ -232,6 +232,7 @@ def workload_to_dictionary(test, result, machine):
         'upload_pgns'   : test.upload_pgns,
         'genfens_args'  : test.genfens_args,
         'play_reverses' : test.play_reverses,
+        'datagen_mode'  : test.datagen_mode,
         'scale_method'  : test.scale_method,
         'scale_nps'     : test.scale_nps,
     }
@@ -294,11 +295,15 @@ def workload_to_dictionary(test, result, machine):
         pairs_per_cnt = workload['distribution']['rounds-per-runner'] // 2
         per_opening   = 2 if (test.test_mode == 'DATAGEN' and not test.play_reverses) else 1
 
-        test.book_index += runner_cnt * pairs_per_cnt * per_opening
+        if test.test_mode == 'DATAGEN' and test.datagen_mode == 'SELFGEN':
+            workload['test']['genfens_seeds'] = [
+                random.randint(1, 2**63 - 1) for x in range(runner_cnt * workload['distribution']['concurrency-per'])]
 
-        if test.test_mode == 'DATAGEN':
+        elif test.test_mode == 'DATAGEN':
             workload['test']['genfens_seeds'] = [
                 random.randint(0, 2**31 - 1) for x in range(machine.info['concurrency'])]
+
+        test.book_index += runner_cnt * pairs_per_cnt * per_opening
 
         # Only book_index changed. Avoid holding the lock for longer than needed
         test.save(update_fields=['book_index', 'updated'])
