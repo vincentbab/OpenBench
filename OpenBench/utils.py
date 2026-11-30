@@ -172,7 +172,7 @@ def binpack_complete_length(data):
 
     return offset
 
-def append_binpack(test_id, data):
+def append_binpack(test_id, data, result_id=None, book_index=None, chunk=None):
 
     if not data or binpack_complete_length(data) != len(data):
         return 'Malformed binpack'
@@ -184,6 +184,20 @@ def append_binpack(test_id, data):
 
         if not Test.objects.filter(id=test_id, deleted=False).update(updated=timezone.now()):
             return 'Unknown or deleted Workload'
+
+        if chunk is not None:
+
+            stream, _ = BinpackStream.objects.select_for_update().get_or_create(
+                test_id=test_id, result_id=result_id, book_index=book_index)
+
+            if chunk < stream.chunks:
+                return None
+
+            if chunk > stream.chunks:
+                return 'Missing binpack chunk %d' % (stream.chunks)
+
+            stream.chunks += 1
+            stream.save(update_fields=['chunks'])
 
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_BINARY', 0), 0o644)
         try:

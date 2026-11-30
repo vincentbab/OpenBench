@@ -1120,15 +1120,24 @@ def client_submit_pgn(request, machine):
 
     with transaction.atomic():
 
-        # Format: test.result.book-index.pgn.bz2
+        # Format: test.result.book-index[.chunk].pgn.bz2
         pgn            = PGN()
         pgn.test_id    = int(request.POST['test_id']   )
         pgn.result_id  = int(request.POST['result_id'] )
         pgn.book_index = int(request.POST['book_index'])
+        pgn.chunk      = int(request.POST.get('chunk', 0))
+
+        if PGN.objects.filter(test_id=pgn.test_id, result_id=pgn.result_id,
+                              book_index=pgn.book_index, chunk=pgn.chunk).exists():
+            return JsonResponse({})
+
         pgn.save()
 
         # Save the .pgn.bz2 to /Media/
-        FileSystemStorage().save(pgn.filename(), ContentFile(request.FILES['file'].read()))
+        storage = FileSystemStorage()
+        if storage.exists(pgn.filename()):
+            storage.delete(pgn.filename())
+        storage.save(pgn.filename(), ContentFile(request.FILES['file'].read()))
 
     return JsonResponse({})
 
@@ -1137,7 +1146,16 @@ def client_submit_pgn(request, machine):
 def client_submit_binpack(request, machine):
 
     test_id = int(request.POST['test_id'])
-    error   = OpenBench.utils.append_binpack(test_id, request.FILES['file'].read())
+    data    = request.FILES['file'].read()
+
+    if 'chunk' in request.POST:
+        error = OpenBench.utils.append_binpack(test_id, data,
+            result_id  = int(request.POST['result_id' ]),
+            book_index = int(request.POST['book_index']),
+            chunk      = int(request.POST['chunk'     ]))
+
+    else:
+        error = OpenBench.utils.append_binpack(test_id, data)
 
     return JsonResponse({ 'error' : error } if error else {})
 

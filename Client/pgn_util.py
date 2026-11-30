@@ -21,7 +21,6 @@
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
 import argparse
-import bz2
 import re
 
 ## Local imports must only use "import x", never "from x import ..."
@@ -139,15 +138,6 @@ def process_pgn_file(file_name, scale_factor, compact):
 
     return '\n'.join(output)
 
-def compress_pgn_files(file_names, scale_factor, compact):
-
-    compressed_text = []
-    for fname in file_names:
-        print ('Compressing %s...' % fname)
-        compressed_text.append(process_pgn_file(fname, scale_factor, compact))
-
-    return bz2.compress('\n'.join(compressed_text).encode())
-
 NPS_REGEX = re.compile(r'([\d.]+)s,\s*n=(\d+)')
 
 def empty_nps_stats():
@@ -178,15 +168,16 @@ def parse_headers(header_lines):
             headers[match.group(1)] = match.group(2)
     return headers
 
-def collect_nps_stats_from(fname, offset, scale_factor, stats, final=False):
+def read_games_from(fname, offset, final=False):
 
     try:
         with open(fname, 'rb') as pgn:
             pgn.seek(offset)
             data = pgn.read()
     except OSError:
-        return offset
+        return [], offset
 
+    games    = []
     position = consumed = 0
     header_lines, move_lines, state = [], [], 'start'
 
@@ -215,20 +206,37 @@ def collect_nps_stats_from(fname, offset, scale_factor, stats, final=False):
             if line:
                 move_lines.append(line)
             elif move_lines:
-                try:
-                    accumulate_nps_stats(stats, parse_headers(header_lines), ' '.join(move_lines), scale_factor)
-                except (KeyError, IndexError):
-                    pass
+                games.append((parse_headers(header_lines), ' '.join(move_lines)))
                 consumed, state = position, 'start'
 
     if final and state == 'moves' and move_lines:
-        try:
-            accumulate_nps_stats(stats, parse_headers(header_lines), ' '.join(move_lines), scale_factor)
-        except (KeyError, IndexError):
-            pass
+        games.append((parse_headers(header_lines), ' '.join(move_lines)))
         consumed = position
 
-    return offset + consumed
+    return games, offset + consumed
+
+def collect_nps_stats_from(fname, offset, scale_factor, stats, final=False):
+
+    games, offset = read_games_from(fname, offset, final)
+
+    for headers, move_text in games:
+        try:
+            accumulate_nps_stats(stats, headers, move_text, scale_factor)
+        except (KeyError, IndexError):
+            pass
+
+    return offset
+
+def process_pgn_from(fname, offset, scale_factor, compact, final=False):
+
+    games, offset = read_games_from(fname, offset, final)
+    output        = []
+
+    for headers, move_text in games:
+        headers['ScaleFactor'] = str(scale_factor)
+        output.append('%s\n\n%s\n\n' % (format_headers(headers, compact), format_movelist(move_text, compact)))
+
+    return ''.join(output), offset
 
 def collect_nps_stats(pgn_files, scale_factor):
 

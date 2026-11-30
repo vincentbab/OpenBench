@@ -19,6 +19,7 @@
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
 import argparse
+import bz2
 import cpuinfo
 import importlib
 import json
@@ -61,14 +62,16 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 55 # Client version to send to the Server
+CLIENT_VERSION   = 56 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
 REPORT_INTERVAL  = 30 # Seconds between reports to the Server
 NPS_INTERVAL     = 60 # Seconds between NPS stats reports to the Server
 SELFGEN_FLUSH    = 16 # Games between each binpack flush, and progress line, of selfgen
-UPLOAD_ATTEMPTS  = 3  # Attempts to upload a binpack before giving up on it
+UPLOAD_ATTEMPTS  = 3  # Attempts to upload the final data chunk before giving up on it
+BINPACK_INTERVAL = 60  # Seconds between incremental binpack uploads
+PGN_INTERVAL     = 300 # Seconds between incremental PGN uploads
 
 IS_WINDOWS = platform.system() == 'Windows' # Don't touch this
 IS_LINUX   = platform.system() != 'Windows' # Don't touch this
@@ -407,27 +410,30 @@ class ServerReporter:
         return ServerReporter.report(config, 'clientSubmitNPSStats', payload)
 
     @staticmethod
-    def report_pgn(config, compressed_pgn_text):
+    def report_pgn(config, pgn_text, chunk):
 
         payload = {
             'test_id'      : config.workload['test']['id'],
             'result_id'    : config.workload['result']['id'],
             'book_index'   : config.workload['test']['book_index'],
+            'chunk'        : chunk,
             'Content-Type' : 'application/octet-stream',
         }
 
         files = {
-            'file' : ('games.pgn', compressed_pgn_text)
+            'file' : ('games.pgn', bz2.compress(pgn_text.encode()))
         }
 
         return ServerReporter.report(config, 'clientSubmitPGN', payload, files)
 
     @staticmethod
-    def report_binpack(config, binpack_data):
+    def report_binpack(config, binpack_data, chunk):
 
         payload = {
-            'test_id'   : config.workload['test']['id'],
-            'result_id' : config.workload['result']['id'],
+            'test_id'    : config.workload['test']['id'],
+            'result_id'  : config.workload['result']['id'],
+            'book_index' : config.workload['test']['book_index'],
+            'chunk'      : chunk,
         }
 
         files = {
@@ -525,22 +531,23 @@ class SelfgenRunner:
                 pass
 
     @staticmethod
-    def complete_chunks(fname):
+    def complete_chunks(fname, offset, final=False):
 
         if not os.path.isfile(fname):
-            return b''
+            return b'', offset
 
         with open(fname, 'rb') as fin:
+            fin.seek(offset)
             data = fin.read()
 
-        offset = 0
-        while offset + 8 <= len(data) and data[offset:offset+4] == b'BINP':
-            size = int.from_bytes(data[offset+4:offset+8], 'little')
-            if offset + 8 + size > len(data):
+        length = 0
+        while length + 8 <= len(data) and data[length:length+4] == b'BINP':
+            size = int.from_bytes(data[length+4:length+8], 'little')
+            if length + 8 + size > len(data):
                 break
-            offset += 8 + size
+            length += 8 + size
 
-        return data[:offset]
+        return data[:length], offset + length
 
 class MatchRunner:
 
@@ -809,18 +816,84 @@ class NPSReporter(object):
             traceback.print_exc()
             print ('[Note] Failed to upload NPS stats to server...')
 
+class DataUploader(object):
+
+    def __init__(self, config, files, collect, join, send, interval):
+        self.config      = config
+        self.files       = files
+        self.collect     = collect
+        self.join        = join
+        self.send        = send
+        self.interval    = interval
+        self.offsets     = { fname: 0 for fname in files }
+        self.chunk       = 0
+        self.pending     = None
+        self.last_upload = time.time()
+
+    def upload(self, final=False):
+
+        if not final and self.last_upload + self.interval > time.time():
+            return None
+
+        self.last_upload = time.time()
+
+        if self.pending is None:
+
+            parts, offsets = [], dict(self.offsets)
+            for fname in self.files:
+                data, offsets[fname] = self.collect(fname, self.offsets[fname], final)
+                parts.append(data)
+
+            if not any(parts):
+                return None
+
+            self.pending = (self.join(parts), offsets)
+
+        try:
+            self.send(self.config, self.pending[0], self.chunk).raise_for_status()
+
+        except (BadVersionException, utils.OpenBenchFatalWorkerException):
+            raise
+
+        except Exception:
+            traceback.print_exc()
+            print ('[Note] Failed to upload data chunk #%d to server...' % (self.chunk))
+            return False
+
+        self.offsets  = self.pending[1]
+        self.chunk   += 1
+        self.pending  = None
+        return True
+
+    def flush(self):
+
+        failures = 0
+        while failures < UPLOAD_ATTEMPTS:
+
+            status = self.upload(final=True)
+            if status is None:
+                return True
+
+            if status is False:
+                failures += 1
+                if failures < UPLOAD_ATTEMPTS:
+                    time.sleep(TIMEOUT_ERROR)
+
+        return False
+
 class ResultsReporter(object):
 
     ## Handles idle looping while reading from the results Queue that the match runner
     ## workers place results into. Once finished, this class can be used to collect
     ## all of the errors in the PGN, and send htem back to the server.
 
-    def __init__(self, config, tasks, results_queue, abort_flag, nps_reporter=None):
+    def __init__(self, config, tasks, results_queue, abort_flag, nps_reporter=None, uploader=None):
         self.config        = config
         self.tasks         = tasks
         self.results_queue = results_queue
         self.abort_flag    = abort_flag
         self.nps_reporter  = nps_reporter
+        self.uploader      = uploader
 
     def process_until_finished(self):
 
@@ -849,6 +922,9 @@ class ResultsReporter(object):
 
             if self.nps_reporter:
                 self.nps_reporter.send(report_interval=NPS_INTERVAL)
+
+            if self.uploader:
+                self.uploader.upload()
 
             # Kill everything if openbench.exit is created
             if os.path.isfile('openbench.exit'):
@@ -1329,9 +1405,15 @@ def complete_workload(config):
         if config.workload['test']['type'] in ('SPRT', 'GAMES'):
             nps_reporter = NPSReporter(config, pgn_files, scale_factor)
 
+        uploader = None
+        if config.workload['test']['upload_pgns'] != 'FALSE':
+            compact  = config.workload['test']['upload_pgns'] == 'COMPACT'
+            collect  = lambda fname, offset, final: pgn_util.process_pgn_from(fname, offset, scale_factor, compact, final)
+            uploader = DataUploader(config, pgn_files, collect, ''.join, ServerReporter.report_pgn, PGN_INTERVAL)
+
         # Process the Queue until we exit, finish, or are told to stop by the server
         try:
-            rr = ResultsReporter(config, tasks, results, abort_flag, nps_reporter)
+            rr = ResultsReporter(config, tasks, results, abort_flag, nps_reporter, uploader)
             rr.process_until_finished()
             rr.send_errors(timestamp, runner_cnt)
             MatchRunner.kill_everything(dev_name, base_name)
@@ -1345,10 +1427,9 @@ def complete_workload(config):
         if nps_reporter:
             nps_reporter.send(final=True)
 
-        # Upload the PGN if requested
-        if config.workload['test']['upload_pgns'] != 'FALSE':
-            compact = config.workload['test']['upload_pgns'] == 'COMPACT'
-            ServerReporter.report_pgn(config, pgn_util.compress_pgn_files(pgn_files, scale_factor, compact))
+        # Upload the rest of the PGN if requested
+        if uploader and not uploader.flush():
+            print ('[Note] Giving up on uploading the remaining PGNs...')
 
 def complete_selfgen_workload(config):
 
@@ -1394,8 +1475,11 @@ def complete_selfgen_workload(config):
             cmd = SelfgenRunner.command(config, dev_name, outputs[x], games_each, seeds[x])
             tasks.append(executor.submit(run_and_parse_selfgen, config, cmd, x, games_each, results, abort_flag, processes))
 
+        uploader = DataUploader(config, outputs, SelfgenRunner.complete_chunks,
+            b''.join, ServerReporter.report_binpack, BINPACK_INTERVAL)
+
         try:
-            ResultsReporter(config, tasks, results, abort_flag).process_until_finished()
+            ResultsReporter(config, tasks, results, abort_flag, uploader=uploader).process_until_finished()
             abort_flag.set()
             SelfgenRunner.kill_all(processes)
 
@@ -1404,26 +1488,8 @@ def complete_selfgen_workload(config):
             SelfgenRunner.kill_all(processes)
             raise
 
-    binpack_data = b''.join(SelfgenRunner.complete_chunks(fname) for fname in outputs)
-
-    if not binpack_data:
-        return
-
-    print ('\nUploading %d bytes of binpack data...' % (len(binpack_data)))
-
-    for attempt in range(UPLOAD_ATTEMPTS):
-        try:
-            ServerReporter.report_binpack(config, binpack_data).raise_for_status()
-            break
-
-        except (BadVersionException, utils.OpenBenchFatalWorkerException):
-            raise
-
-        except Exception:
-            traceback.print_exc()
-            print ('[Note] Failed to upload binpack to server...')
-            if attempt + 1 < UPLOAD_ATTEMPTS:
-                time.sleep(TIMEOUT_ERROR)
+    if not uploader.flush():
+        print ('[Note] Giving up on uploading the remaining binpack data...')
 
     for fname in outputs:
         if os.path.isfile(fname):
