@@ -620,6 +620,8 @@ def update_test(request, machine):
     LL, LD, DD, DW, WW = map(int, request.POST['pentanomial'].split())
 
     positions = int(request.POST.get('positions', 0))
+    dev_nodes = int(request.POST.get('dev_nodes', 0))
+    dev_time  = int(request.POST.get('dev_time' , 0))
 
     # SPSA Delta update vector; might not have this
     raw_spsa_delta = request.POST.get('spsa_delta', '')
@@ -701,18 +703,22 @@ def update_test(request, machine):
 
         # Update Result object; No risk from concurrent access
         Result.objects.filter(id=result_id).update(
-            games    = F('games'   ) + games,
-            losses   = F('losses'  ) + losses,
-            draws    = F('draws'   ) + draws,
-            wins     = F('wins'    ) + wins,
-            LL       = F('LL'      ) + LL,
-            LD       = F('LD'      ) + LD,
-            DD       = F('DD'      ) + DD,
-            DW       = F('DW'      ) + DW,
-            WW       = F('WW'      ) + WW,
-            crashes  = F('crashes' ) + crashes,
-            timeloss = F('timeloss') + timelosses,
-            updated  = timezone.now()
+            games           = F('games'          ) + games,
+            losses          = F('losses'         ) + losses,
+            draws           = F('draws'          ) + draws,
+            wins            = F('wins'           ) + wins,
+            LL              = F('LL'             ) + LL,
+            LD              = F('LD'             ) + LD,
+            DD              = F('DD'             ) + DD,
+            DW              = F('DW'             ) + DW,
+            WW              = F('WW'             ) + WW,
+            crashes         = F('crashes'        ) + crashes,
+            timeloss        = F('timeloss'       ) + timelosses,
+            positions       = F('positions'      ) + positions,
+            dev_nodes       = F('dev_nodes'      ) + dev_nodes,
+            dev_time        = F('dev_time'       ) + dev_time,
+            dev_time_scaled = F('dev_time_scaled') + dev_time,
+            updated         = timezone.now()
         )
 
         # Update Profile object; Some risk from concurrent access

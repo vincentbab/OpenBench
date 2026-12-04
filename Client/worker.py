@@ -62,7 +62,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 56 # Client version to send to the Server
+CLIENT_VERSION   = 57 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -351,10 +351,14 @@ class ServerReporter:
 
             'spsa_delta'   : '', # JSON dump of the delta vector for SPSA, otherwise empty
             'positions'    : 0,
+            'dev_nodes'    : 0,
+            'dev_time'     : 0,
         }
 
         for batch in batches:
             payload['positions'  ] += batch.get('positions', 0)
+            payload['dev_nodes'  ] += batch.get('nodes', 0)
+            payload['dev_time'   ] += batch.get('time', 0)
             payload['trinomial'  ]  = [x+y for x,y in zip(payload['trinomial'  ], batch['trinomial'  ])]
             payload['pentanomial']  = [x+y for x,y in zip(payload['pentanomial'], batch['pentanomial'])]
             payload['crashes'    ] += batch['crashes'   ]
@@ -445,6 +449,8 @@ class ServerReporter:
 class SelfgenRunner:
 
     STATS_PATTERN = re.compile(r'info string selfgen games (\d+) positions (\d+) w/d/l (\d+)/(\d+)/(\d+)')
+    NODES_PATTERN = re.compile(r'\bnodes (\d+)\b')
+    TIME_PATTERN  = re.compile(r'\btime (\d+)\b')
 
     @staticmethod
     def output_name(config, timestamp, process_idx):
@@ -1656,7 +1662,7 @@ def run_and_parse_selfgen(config, command, process_idx, games, results_queue, ab
     if abort_flag.is_set():
         SelfgenRunner.kill_all([process])
 
-    last = { 'games' : 0, 'positions' : 0, 'wdl' : (0, 0, 0) }
+    last = { 'games' : 0, 'positions' : 0, 'wdl' : (0, 0, 0), 'search' : (0, 0) }
     tail = []
 
     for raw_line in iter(process.stdout.readline, b''):
@@ -1675,6 +1681,13 @@ def run_and_parse_selfgen(config, command, process_idx, games, results_queue, ab
         played, positions, white, draws, black = map(int, match.groups())
         prev_white, prev_draws, prev_black = last['wdl']
 
+        nodes_match = SelfgenRunner.NODES_PATTERN.search(line)
+        time_match  = SelfgenRunner.TIME_PATTERN.search(line)
+        search      = last['search']
+
+        if nodes_match and time_match:
+            search = (int(nodes_match.group(1)), int(time_match.group(1)))
+
         results_queue.put({
             'trinomial'   : [black - prev_black, draws - prev_draws, white - prev_white],
             'pentanomial' : [0, 0, 0, 0, 0],
@@ -1682,10 +1695,12 @@ def run_and_parse_selfgen(config, command, process_idx, games, results_queue, ab
             'timelosses'  : 0,
             'illegals'    : 0,
             'positions'   : positions - last['positions'],
+            'nodes'       : max(0, search[0] - last['search'][0]),
+            'time'        : max(0, search[1] - last['search'][1]),
             'runner_idx'  : process_idx,
         })
 
-        last = { 'games' : played, 'positions' : positions, 'wdl' : (white, draws, black) }
+        last = { 'games' : played, 'positions' : positions, 'wdl' : (white, draws, black), 'search' : search }
 
     if abort_flag.is_set():
         SelfgenRunner.kill_all([process])

@@ -167,9 +167,10 @@ class Result(Model):
     WW = IntegerField(default=0)
 
     # Overall collection of Results
-    games    = IntegerField(default=0)
-    crashes  = IntegerField(default=0)
-    timeloss = IntegerField(default=0)
+    games     = IntegerField(default=0)
+    crashes   = IntegerField(default=0)
+    timeloss  = IntegerField(default=0)
+    positions = BigIntegerField(default=0)
 
     # Total counters for nodes and ms for NPS tracking
     dev_nodes         = BigIntegerField(default=0)

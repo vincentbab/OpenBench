@@ -317,7 +317,7 @@
                 </div>
                 <div class="table-wrap hidden" id="results-table">
                     <table class="table table-compact">
-                        <thead>
+                        <thead id="results-head">
                             <tr>
                                 <th>#</th>
                                 <th>User</th>
@@ -459,6 +459,6 @@
     <script src="{% static 'history_chart.js' %}?{{ static_version }}"></script>
     <script>
         init_history({{ workload.id }});
-        init_workload({{ workload.id }}, {% if workload.finished or workload.deleted %}false{% else %}true{% endif %});
+        init_workload({{ workload.id }}, {% if workload.finished or workload.deleted %}false{% else %}true{% endif %}, {% if type == "DATAGEN" and workload.datagen_mode == "SELFGEN" %}true{% else %}false{% endif %});
     </script>
 {% endblock %}

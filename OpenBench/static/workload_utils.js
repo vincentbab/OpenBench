@@ -1,4 +1,14 @@
-const WL = { id: null, running: false, results: false, digest: false, last_summary: 0 };
+const WL = { id: null, running: false, selfgen: false, results: false, digest: false, last_summary: 0 };
+
+function format_knps(nodes, time_ms) {
+    return nodes > 0 && time_ms > 0 ? (nodes / time_ms).toFixed(1) : '—';
+}
+
+function header_row(names) {
+    const tr = document.createElement('tr');
+    names.forEach((name, i) => tr.appendChild(cell('th', name, i >= 2 ? 'num' : '')));
+    return tr;
+}
 
 function copy_statblock() {
     const text = document.getElementById('long-statblock').textContent.trim();
@@ -21,6 +31,15 @@ function populate_results(results) {
     const container = document.getElementById('results-container');
     container.innerHTML = '';
 
+    const has_nps = results.some(result => result.dev_nodes > 0 && result.dev_time > 0);
+    let columns = 7;
+
+    if (WL.selfgen) {
+        const names = ['#', 'User', 'Games', 'Positions'].concat(has_nps ? ['KNPS'] : [], ['Crash']);
+        document.getElementById('results-head').replaceChildren(header_row(names));
+        columns = names.length;
+    }
+
     let active = 0;
 
     results.forEach(result => {
@@ -42,9 +61,19 @@ function populate_results(results) {
         tr.appendChild(id);
         tr.appendChild(cell('td', capitalize(result.machine__user__username)));
         tr.appendChild(cell('td', result.games.toLocaleString(), 'num'));
-        tr.appendChild(cell('td', `(${penta.join(', ')})`, 'mono'));
-        tr.appendChild(cell('td', pairs.toLocaleString(), 'num'));
-        tr.appendChild(cell('td', result.timeloss, 'num'));
+
+        if (WL.selfgen) {
+            tr.appendChild(cell('td', result.positions.toLocaleString(), 'num'));
+            if (has_nps)
+                tr.appendChild(cell('td', format_knps(result.dev_nodes, result.dev_time), 'num' + (result.dev_nodes > 0 ? '' : ' faint')));
+        }
+
+        else {
+            tr.appendChild(cell('td', `(${penta.join(', ')})`, 'mono'));
+            tr.appendChild(cell('td', pairs.toLocaleString(), 'num'));
+            tr.appendChild(cell('td', result.timeloss, 'num'));
+        }
+
         tr.appendChild(cell('td', result.crashes, 'num' + (result.crashes ? ' value neg' : '')));
 
         container.appendChild(tr);
@@ -53,7 +82,7 @@ function populate_results(results) {
     if (!results.length) {
         const tr = document.createElement('tr');
         const td = cell('td', 'No machine has reported results yet', 'empty');
-        td.colSpan = 7;
+        td.colSpan = columns;
         tr.appendChild(td);
         container.appendChild(tr);
     }
@@ -79,7 +108,49 @@ function format_cpu_name(name) {
     return name.replace(/\s+/g, ' ').trim();
 }
 
+function selfgen_summary_table(label, rows, key_formatter) {
+
+    const has_nps = rows.some(row => row.dev_nps > 0);
+    const widths  = has_nps ? [34, 18, 22, 10, 16] : [40, 22, 26, 12];
+
+    const table = document.createElement('table');
+    table.className = 'table table-compact summary-table';
+
+    const colgroup = document.createElement('colgroup');
+    widths.forEach(width => {
+        const col = document.createElement('col');
+        col.style.width = width + '%';
+        colgroup.appendChild(col);
+    });
+    table.appendChild(colgroup);
+
+    const thead = document.createElement('thead');
+    const head = document.createElement('tr');
+    [label, 'Games', 'Positions', '%'].concat(has_nps ? ['KNPS'] : []).forEach((name, i) => head.appendChild(cell('th', name, i >= 1 ? 'num' : '')));
+    thead.appendChild(head);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+
+    rows.forEach(row => {
+        const tr = document.createElement('tr');
+        tr.appendChild(cell('td', key_formatter ? key_formatter(row.key) : row.key));
+        tr.appendChild(cell('td', row.games.toLocaleString(), 'num'));
+        tr.appendChild(cell('td', row.positions.toLocaleString(), 'num'));
+        tr.appendChild(cell('td', row.percent, 'num'));
+        if (has_nps)
+            tr.appendChild(cell('td', row.dev_nps > 0 ? (row.dev_nps / 1000.0).toFixed(1) : '—', 'num nowrap' + (row.dev_nps > 0 ? '' : ' faint')));
+        tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    return table;
+}
+
 function summary_table(label, rows, key_formatter) {
+
+    if (WL.selfgen)
+        return selfgen_summary_table(label, rows, key_formatter);
 
     const table = document.createElement('table');
     table.className = 'table table-compact summary-table';
@@ -169,10 +240,11 @@ async function fetch_spsa_digest(workload_id) {
     document.getElementById('spsa-digest-button-container').classList.add('hidden');
 }
 
-function init_workload(workload_id, running) {
+function init_workload(workload_id, running, selfgen) {
 
     WL.id = workload_id;
     WL.running = running;
+    WL.selfgen = !!selfgen;
 
     fetch_summary(workload_id);
 

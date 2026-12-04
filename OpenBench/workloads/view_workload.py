@@ -111,6 +111,9 @@ def fetch_results(workload):
         'machine__user__username',
         'games',
         'LL', 'LD', 'DD', 'DW', 'WW',
+        'positions',
+        'dev_nodes',
+        'dev_time',
         'timeloss',
         'crashes',
         'active',
@@ -129,6 +132,8 @@ def fetch_result_summaries(workload):
         'machine__user__username',
         'machine__info',
         'LL', 'LD', 'DD', 'DW', 'WW',
+        'games',
+        'positions',
         'dev_nodes',
         'dev_time',
         'dev_time_scaled',
@@ -144,6 +149,12 @@ def fetch_result_summaries(workload):
     nps_user = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     nps_cpu  = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     nps_isa  = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+
+    count_user = defaultdict(lambda: [0, 0])
+    count_cpu  = defaultdict(lambda: [0, 0])
+    count_isa  = defaultdict(lambda: [0, 0])
+
+    selfgen = workload.test_mode == 'DATAGEN' and workload.datagen_mode == 'SELFGEN'
 
     def accumulate(bucket, key, values):
         total = bucket[key if key else 'Unknown']
@@ -171,6 +182,12 @@ def fetch_result_summaries(workload):
         accumulate(nps_cpu,  cpu,  nodes)
         accumulate(nps_isa,  isa,  nodes)
 
+        counts = (row['games'], row['positions'])
+
+        accumulate(count_user, user, counts)
+        accumulate(count_cpu,  cpu,  counts)
+        accumulate(count_isa,  isa,  counts)
+
     # Turn a { key: penta } bucket into ready-to-display rows: the penta as a
     # single "(a, b, c, d, e)" string, a point-estimate Elo with its symmetric
     # error bar, the pair count, and the share of the grouping's total. Largest
@@ -180,26 +197,30 @@ def fetch_result_summaries(workload):
         lower, mu, upper = OpenBench.stats.Elo(penta)
         return '%.2f ± %.2f' % (mu, (upper - lower) / 2)
 
-    def summarize(bucket, nps_stats):
+    def summarize(bucket, nps_stats, count_stats):
         def compute_nps(nodes, time_ms):
-            return round((1000 * nodes) / time_ms) if nodes else 0
+            return round((1000 * nodes) / time_ms) if nodes and time_ms else 0
 
-        total_pairs = sum(sum(penta) for penta in bucket.values())
+        weight = lambda key: count_stats[key][0] if selfgen else sum(bucket[key])
+        total  = sum(weight(key) for key in bucket)
+
         rows = [{
             'key'             : key,
             'penta'           : '(%d, %d, %d, %d, %d)' % tuple(penta),
             'elo'             : elo_display(penta),
             'pairs'           : sum(penta),
-            'percent'         : '%.2f' % (100.0 * sum(penta) / total_pairs if total_pairs else 0.0),
+            'games'           : count_stats[key][0],
+            'positions'       : count_stats[key][1],
+            'percent'         : '%.2f' % (100.0 * weight(key) / total if total else 0.0),
             'dev_nps'         : compute_nps(nps_stats[key][0], nps_stats[key][1]),
             'dev_nps_scaled'  : compute_nps(nps_stats[key][0], nps_stats[key][2]),
             'base_nps'        : compute_nps(nps_stats[key][3], nps_stats[key][4]),
             'base_nps_scaled' : compute_nps(nps_stats[key][3], nps_stats[key][5]),
         } for key, penta in bucket.items()]
-        return sorted(rows, key=lambda row: row['pairs'], reverse=True)
+        return sorted(rows, key=lambda row: weight(row['key']), reverse=True)
 
     return {
-        'user'     : summarize(by_user, nps_user),
-        'cpu_name' : summarize(by_cpu,  nps_cpu),
-        'isa_name' : summarize(by_isa,  nps_isa),
+        'user'     : summarize(by_user, nps_user, count_user),
+        'cpu_name' : summarize(by_cpu,  nps_cpu,  count_cpu ),
+        'isa_name' : summarize(by_isa,  nps_isa,  count_isa ),
     }
